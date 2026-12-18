@@ -16,7 +16,7 @@ Read sources in this order:
 
 1. `test/e2e-setup/bicep/modules/managed-identities.bicep` and the role-assignment
    modules it invokes, plus `test/e2e-config/e2e-slots.yaml`
-2. `docs/ci/`, especially `docs/ci/identity-leasing.md`
+2. `docs/ci/`, especially `docs/ci/e2e-capacity.md` and `docs/ci/slot-assets.md`
 
 The checked-in Bicep is authoritative for E2E-created role assignments. The slot
 catalog is authoritative for configured subscriptions, slots, and identity
@@ -95,7 +95,7 @@ compile validates syntax but does not replace the source inventory.
 
 ## Add documented non-Bicep costs
 
-Read `docs/ci/identity-leasing.md` on every calculation. Extract, rather than
+Read `docs/ci/e2e-capacity.md` on every calculation. Extract, rather than
 assume:
 
 - assignments created outside the E2E Bicep, especially RP-managed assignments
@@ -124,7 +124,7 @@ Read every pool from `test/e2e-config/e2e-slots.yaml`. Capture:
 - `subscription_name`
 - `resource_type`
 - `slot_count`
-- `identity_container_count`
+- `slot_assets.e2e_identities.resource_group_count` (identity containers per slot)
 - region and region mode
 - identity provisioning mode, when present
 
@@ -136,7 +136,7 @@ Treat:
 
 ```text
 configured_jobs_for_pool = slot_count
-max_concurrent_hcps_for_pool = slot_count * identity_container_count
+max_concurrent_hcps_for_pool = slot_count * resource_group_count
 ```
 
 as configured capacity, not proof that Azure quota permits it.
@@ -168,7 +168,7 @@ test_instance_cost =
   + test_specific_assignments
 
 container_limited_test_concurrency =
-  floor(identity_container_count / MIContainers_per_test)
+  floor(resource_group_count / MIContainers_per_test)
 ```
 
 Inspect the test implementation when `MIContainers(N)` does not directly equal
@@ -288,10 +288,11 @@ ordered rollout plan, not just the final YAML values. Re-read these current
 sources before giving instructions:
 
 ```text
-docs/ci/identity-leasing.md
+docs/ci/e2e-capacity.md
+docs/ci/slot-assets.md
 docs/ci/e2e-subscription-onboarding.md
-test/cmd/aro-hcp-tests/slot-manager/slots/generate_boskos.go
-test/cmd/aro-hcp-tests/slot-manager/identity-pool/
+test/cmd/aro-hcp-tests/slot-manager/boskosconfig/generate.go
+test/cmd/aro-hcp-tests/slot-manager/assets/e2eidentities/
 test/Makefile
 ```
 
@@ -316,7 +317,7 @@ Before proposing any rollout:
    margin.
 3. Identify whether the change affects:
    - `slot_count`
-   - `identity_container_count`
+   - `resource_group_count`
    - an entire pool/subscription
    - release-side job admission or maximum job count
    - more than one of the above
@@ -340,12 +341,17 @@ The skill should confirm these behaviors in current code before relying on them:
   mismatch because growth and shrink require opposite ordering.
 - The source currently states: grow the catalog before Boskos; shrink Boskos
   before the catalog.
-- `apply-identity-pool` creates or updates a deployment stack for every managed
+- `apply-pool-assets` creates or updates a deployment stack for every managed
   slot present in the selected catalog.
-- Reducing `identity_container_count` updates an existing stack. If its current
-  `ActionOnUnmanage` deletes unmanaged resources/resource groups, applying the
-  reduction is destructive.
-- Removing a slot from the catalog means `apply-identity-pool` no longer visits
+- The stack's `poolSize` is the effective physical count
+  (`EffectiveIdentityContainerProvisioningCount()`): the pool's
+  `identity_container_provisioning_count` when set, otherwise
+  `resource_group_count`. For pools that set the provisioning count, lowering
+  `resource_group_count` does not shrink the stack; lowering the provisioning
+  count does. Reducing the effective count updates an existing stack. If its
+  current `ActionOnUnmanage` deletes unmanaged resources/resource groups,
+  applying the reduction is destructive.
+- Removing a slot from the catalog means `apply-pool-assets` no longer visits
   that slot. Do not assume this automatically deletes the removed slot's
   deployment stack or resource groups.
 
@@ -363,9 +369,11 @@ exist.
    the current Make target documented in `test/Makefile`. Prefer the Make target
    over `go run` or a stale binary because it rebuilds embedded Bicep artifacts.
    Read the target before quoting syntax; when unchanged, use
-   `make -C test apply-identity-pool ENVIRONMENT=<environment>` and add its
-   optional subscription selector only when intentionally targeting one
-   subscription.
+   `make -C test apply-pool-assets ENVIRONMENT=<environment>` and scope it with
+   `POOL=<pool>`, `SUBSCRIPTION=<display name>` and `ASSET=e2e_identities` to
+   what is intentionally changing; an unscoped run touches every pool and asset
+   kind of the environment. Check the result with `validate-pool-assets` and
+   the same selectors.
 4. Verify every new slot deployment stack and every expected identity-container
    resource group exists.
 5. Merge the ARO-HCP catalog PR.
@@ -384,7 +392,7 @@ before their containers exist.
 
 Existing slots are already leaseable, so this ordering is stricter:
 
-1. Prepare the ARO-HCP `identity_container_count` change.
+1. Prepare the ARO-HCP `resource_group_count` change.
 2. From that proposed revision, manually apply the expanded deployment stacks.
 3. Verify the added containers before merging the ARO-HCP PR.
 4. Merge the ARO-HCP PR so new jobs begin requesting the larger container set.
@@ -392,7 +400,7 @@ Existing slots are already leaseable, so this ordering is stricter:
    separate maximum job count also changes; merge that change after the Azure
    expansion and ARO-HCP merge.
 
-Changing only `identity_container_count` does not inherently add Boskos slot
+Changing only `resource_group_count` does not inherently add Boskos slot
 resource names. Confirm whether the generated release inventory actually
 changes rather than opening an empty release PR.
 
@@ -411,7 +419,7 @@ Stop consumers before removing catalog capacity:
 5. Decide explicitly whether to retain or delete the removed slot deployment
    stacks and identity-container resource groups.
 
-Do not tell the user that `apply-identity-pool` cleans up removed slots unless
+Do not tell the user that `apply-pool-assets` cleans up removed slots unless
 current code implements that reconciliation. Any deployment-stack deletion is a
 separate destructive operation: inventory the exact stacks, prove they have no
 active leases or HCP resources, and require explicit approval before deletion.
