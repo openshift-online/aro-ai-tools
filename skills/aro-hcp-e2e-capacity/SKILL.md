@@ -343,9 +343,14 @@ The skill should confirm these behaviors in current code before relying on them:
   before the catalog.
 - `apply-pool-assets` creates or updates a deployment stack for every managed
   slot present in the selected catalog.
-- Reducing `resource_group_count` updates an existing stack. If its current
-  `ActionOnUnmanage` deletes unmanaged resources/resource groups, applying the
-  reduction is destructive.
+- The stack's `poolSize` is the effective physical count
+  (`EffectiveIdentityContainerProvisioningCount()`): the pool's
+  `identity_container_provisioning_count` when set, otherwise
+  `resource_group_count`. For pools that set the provisioning count, lowering
+  `resource_group_count` does not shrink the stack; lowering the provisioning
+  count does. Reducing the effective count updates an existing stack. If its
+  current `ActionOnUnmanage` deletes unmanaged resources/resource groups,
+  applying the reduction is destructive.
 - Removing a slot from the catalog means `apply-pool-assets` no longer visits
   that slot. Do not assume this automatically deletes the removed slot's
   deployment stack or resource groups.
